@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phoenix Protocol — designed crash-and-rebirth demo</title>
+<meta name="description" content="In-browser simulation of never-restart, rolling-restart and phoenix burn-and-rebirth lifecycle policies under accumulating rot.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <p class="kicker">Crazy slate 8 · lifecycle policy study</p>
+  <h1>Phoenix Protocol</h1>
+  <p class="lede">A fleet accumulates <strong>rot</strong> — leaked state, poisoned caches,
+  drifted config. Should it never restart, roll replicas one at a time, or
+  <strong>burn the whole fleet down</strong> and be reborn from a minimal ash seed?</p>
+  <p class="note"><strong>Labelled in-browser simulation.</strong> This page mirrors the
+  model rules in <code>CONTRACT.md</code> on the same seeded trace for every policy;
+  it is <em>not</em> byte-identical to the Python core, and the benchmark numbers in
+  the repository are authoritative.</p>
+</header>
+
+<main>
+  <div id="loading" role="status">Loading simulation…</div>
+
+  <section aria-labelledby="controls-h">
+    <h2 id="controls-h">Controls</h2>
+    <div class="controls">
+      <fieldset>
+        <legend>Policy</legend>
+        <label><input type="radio" name="policy" value="never"> Never restart</label>
+        <label><input type="radio" name="policy" value="rolling"> Rolling restart</label>
+        <label><input type="radio" name="policy" value="phoenix" checked> Phoenix burn</label>
+      </fieldset>
+      <div class="field">
+        <label for="scenario">Scenario</label>
+        <select id="scenario">
+          <option value="clean">Clean — almost no rot</option>
+          <option value="slow_rot" selected>Slow rot</option>
+          <option value="fast_rot">Fast rot</option>
+          <option value="bursty">Bursty rot</option>
+          <option value="poisoned_ash">Poisoned ash</option>
+        </select>
+      </div>
+      <div class="buttons">
+        <button id="play" type="button">Pause</button>
+        <button id="step" type="button">Step one tick</button>
+        <button id="reset" type="button">Reset (seed 42)</button>
+      </div>
+    </div>
+    <p id="scenario-desc" class="desc"></p>
+  </section>
+
+  <section aria-labelledby="stage-h">
+    <h2 id="stage-h">Fleet</h2>
+    <p id="status" role="status" aria-live="polite">Status: starting.</p>
+    <canvas id="stage" width="960" height="430"
+      aria-label="Canvas visualisation of twelve replicas: rot accumulating, then burn, ash, rebirth and warmup under the phoenix policy. The same state is given in words in the counters below."></canvas>
+    <ul class="legend">
+      <li><span class="swatch clean"></span>Clean replica</li>
+      <li><span class="swatch rotting"></span>Rotting (bar = rot level)</li>
+      <li><span class="swatch failed"></span>Failed (rot past threshold, marked ✕)</li>
+      <li><span class="swatch down"></span>Down / restarting / burning</li>
+      <li><span class="swatch warm"></span>Warming up after rebirth</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="counters-h">
+    <h2 id="counters-h">Counters (in words)</h2>
+    <dl class="counters">
+      <div><dt>Tick</dt><dd id="c-tick">0</dd></div>
+      <div><dt>Phase</dt><dd id="c-phase">serving</dd></div>
+      <div><dt>Availability so far</dt><dd id="c-avail">—</dd></div>
+      <div><dt>Mean rot</dt><dd id="c-rot">0.00</dd></div>
+      <div><dt>Alive replicas</dt><dd id="c-alive">12 of 12</dd></div>
+      <div><dt>Burns</dt><dd id="c-burns">0</dd></div>
+      <div><dt>Restarts</dt><dd id="c-restarts">0</dd></div>
+      <div><dt>Downtime (replica-ticks)</dt><dd id="c-down">0</dd></div>
+      <div><dt>Warmup loss (replica-ticks)</dt><dd id="c-warm">0</dd></div>
+      <div><dt>Ash kept / state discarded</dt><dd id="c-ash">—</dd></div>
+    </dl>
+  </section>
+
+  <section aria-labelledby="compare-h">
+    <h2 id="compare-h">Same seeded trace, all three policies (full 360-tick run)</h2>
+    <p class="desc">Computed in your browser from the identical seed-42 rot trace.
+    Watch the clean scenario: phoenix pays burn downtime and warmup for rot that
+    was never there — it honestly loses. In poisoned ash, rebirth is not fully clean.</p>
+    <div class="tablewrap">
+    <table id="compare">
+      <thead><tr>
+        <th scope="col">Policy</th><th scope="col">Availability</th>
+        <th scope="col">Mean rot</th><th scope="col">Burns</th>
+        <th scope="col">Restarts</th><th scope="col">Downtime</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="how-h">
+    <h2 id="how-h">How to read this</h2>
+    <ul>
+      <li><strong>Never:</strong> no restarts. Rot only grows; a replica whose rot crosses
+      1.0 fails permanently (marked ✕) and stops serving.</li>
+      <li><strong>Rolling:</strong> replicas restart one at a time on a stagger. Warm caches
+      survive, but carried-over state keeps 35% of the rot — the clear is only partial.</li>
+      <li><strong>Phoenix:</strong> every 120 ticks the whole fleet burns (6 ticks down),
+      rests as ash (4 ticks; only config, schema version, identity keys and a checkpoint
+      pointer survive), then is reborn and warms up over 12 ticks at reduced capacity.
+      Rot resets to zero — unless the ash itself is poisoned.</li>
+      <li>Rot degrades serving before it kills: effective capacity falls as rot rises,
+      so availability erodes gradually, not just at failure.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p>Phoenix Protocol — a simulation and design study, not production software.
+  Zero external resources: no fonts, CDNs or images are loaded by this page.</p>
+</footer>
+<script src="phoenix.js"></script>
+</body>
+</html>
