@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Phoenix Protocol CLI.
+
+Subcommands:
+  demo    small side-by-side comparison of the three policies
+  bench   full benchmark (all scenarios x policies x seeds);
+          writes bench/results.json -- see bench/bench.py
+  sim     one simulation run, printed as JSON
+
+Exit codes: 0 success, 2 usage error or missing simulation core,
+1 failure. If the core (phoenix/core.py, Slice A) is absent, every
+subcommand that needs it refuses with exit 2 rather than fabricating
+output.
+
+Python standard library only.
+"""
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+
+def _load_bench_module():
+    """Load bench/bench.py by path (bench/ is not a package)."""
+    path = os.path.join(_REPO_ROOT, "bench", "bench.py")
+    spec = importlib.util.spec_from_file_location("phoenix_bench", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("could not load bench harness at %s" % path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_core_or_refuse():
+    """Return (core, bench_module) or (None, exit_code) after printing why."""
+    bench = _load_bench_module()
+    try:
+        core = bench.load_core()
+    except bench.CoreMissingError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return None, 2
+    return (core, bench), None
+
+
+def cmd_demo(args):
+    loaded, refusal = _load_core_or_refuse()
+    if loaded is None:
+        return refusal
+    core, bench = loaded
+    scenario = args.scenario
+    if scenario not in core.SCENARIOS:
+        print("error: unknown scenario %r (choose from: %s)"
+              % (scenario, ", ".join(core.SCENARIOS)), file=sys.stderr)
+        return 2
+    print("Phoenix Protocol demo: scenario=%s seed=%d cycle=%d"
+          % (scenario, args.seed, args.cycle))
+    print("Same seeded rot trace for every policy; see SPEC.md.")
+    try:
+        for policy in core.POLICIES:
+            result = core.run_simulation(
+                policy, scenario, seed=args.seed, cycle=args.cycle)
+            bench._validate_result(result, policy, scenario, args.seed)
+            print("%-9s availability=%.4f error_rate=%.4f mean_rot=%.4f "
+                  "downtime=%.0f restarts=%.0f burns=%.0f warmup_loss=%.0f"
+                  % (policy, result["availability"], result["error_rate"],
+                     result["mean_rot"], result["downtime_replica_ticks"],
+                     result["restarts"], result["burns"],
+                     result["warmup_loss"]))
+    except ValueError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print("error: demo failed: %s" % exc, file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_sim(args):
+    loaded, refusal = _load_core_or_refuse()
+    if loaded is None:
+        return refusal
+    core, bench = loaded
+    if args.policy not in core.POLICIES:
+        print("error: unknown policy %r (choose from: %s)"
+              % (args.policy, ", ".join(core.POLICIES)), file=sys.stderr)
+        return 2
+    if args.scenario not in core.SCENARIOS:
+        print("error: unknown scenario %r (choose from: %s)"
+              % (args.scenario, ", ".join(core.SCENARIOS)), file=sys.stderr)
+        return 2
+    try:
+        if args.trace:
+            if not hasattr(core, "run_trace"):
+                print("error: core does not provide run_trace",
+                      file=sys.stderr)
+                return 2
+            output = core.run_trace(
+                args.policy, args.scenario, seed=args.seed, cycle=args.cycle)
+        else:
+            output = core.run_simulation(
+                args.policy, args.scenario, seed=args.seed, cycle=args.cycle)
+            bench._validate_result(
+                output, args.policy, args.scenario, args.seed)
+    except ValueError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print("error: simulation failed: %s" % exc, file=sys.stderr)
+        return 1
+    print(json.dumps(output, indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_bench(args):
+    # Delegate wholesale so bench flags/exit codes live in one place.
+    try:
+        bench = _load_bench_module()
+    except Exception as exc:
+        print("error: could not load bench harness: %s" % exc,
+              file=sys.stderr)
+        return 1
+    return bench.main(args.bench_args)
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="phoenix",
+        description="Phoenix Protocol: designed crash-and-rebirth, "
+                    "simulated. Exit codes: 0 success, 2 usage or "
+                    "missing core, 1 failure.")
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    demo = sub.add_parser(
+        "demo", help="compare never/rolling/phoenix on one scenario")
+    demo.add_argument("--scenario", default="fast_rot",
+                      help="scenario name (default: fast_rot)")
+    demo.add_argument("--seed", type=int, default=42,
+                      help="seed (default: 42)")
+    demo.add_argument("--cycle", type=int, default=120,
+                      help="phoenix burn cycle in ticks (default: 120)")
+    demo.set_defaults(func=cmd_demo)
+
+    sim = sub.add_parser("sim", help="run one simulation, print JSON")
+    sim.add_argument("--policy", default="phoenix",
+                     help="never, rolling or phoenix (default: phoenix)")
+    sim.add_argument("--scenario", default="fast_rot",
+                     help="scenario name (default: fast_rot)")
+    sim.add_argument("--seed", type=int, default=42,
+                     help="seed (default: 42)")
+    sim.add_argument("--cycle", type=int, default=120,
+                     help="phoenix burn cycle in ticks (default: 120)")
+    sim.add_argument("--trace", action="store_true",
+                     help="print the per-tick trace instead of the summary")
+    sim.set_defaults(func=cmd_sim)
+
+    bench = sub.add_parser(
+        "bench",
+        help="full benchmark; extra args go to bench/bench.py "
+             "(try: phoenix bench --help)")
+    bench.add_argument("bench_args", nargs=argparse.REMAINDER,
+                       help="arguments forwarded to bench/bench.py")
+    bench.set_defaults(func=cmd_bench)
+    return parser
+
+
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    # argparse.REMAINDER does not reliably capture option-like bench
+    # flags, so dispatch `bench` manually and forward the rest verbatim
+    # (including --help, which bench/bench.py handles itself).
+    if argv and argv[0] == "bench":
+        class _BenchArgs(object):
+            pass
+        bench_args = _BenchArgs()
+        bench_args.bench_args = list(argv[1:])
+        return cmd_bench(bench_args)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        parser.print_usage(sys.stderr)
+        print("error: a subcommand is required: demo, bench or sim",
+              file=sys.stderr)
+        return 2
+    cycle = getattr(args, "cycle", None)
+    if cycle is not None and cycle <= 0:
+        print("error: --cycle must be positive", file=sys.stderr)
+        return 2
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
